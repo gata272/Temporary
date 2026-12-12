@@ -10,6 +10,7 @@ enum Theme {
     static let spaceS: CGFloat = 8
     static let spaceM: CGFloat = 16
     static let spaceL: CGFloat = 24
+    static let spaceXL: CGFloat = 40
 
     /// 紙色（ライト）/ 墨に近い暗色（ダーク）
     static let pageBackground = Color(uiColor: UIColor { trait in
@@ -68,6 +69,7 @@ struct InfoRow: View {
             Spacer()
             Text(value)
                 .multilineTextAlignment(.trailing)
+                .monospacedDigit()
                 .textSelection(.enabled)
         }
         .font(.subheadline)

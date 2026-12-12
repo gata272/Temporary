@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 // MARK: - 解析結果モデル
@@ -238,10 +239,28 @@ enum Inspector {
 // MARK: - 画面
 
 struct InspectorView: View {
+    /// 判定の絞り込み（Web版と同じ3段階）。
+    enum CheckFilter: String, CaseIterable, Identifiable {
+        case all = "すべて"
+        case attention = "注意・情報"
+        case warnOnly = "要修正だけ"
+        var id: String { rawValue }
+
+        func includes(_ level: InspectionCheck.Level) -> Bool {
+            switch self {
+            case .all: return true
+            case .attention: return level != .ok
+            case .warnOnly: return level == .warn
+            }
+        }
+    }
+
     @State private var showingImporter = false
     @State private var isAnalyzing = false
     @State private var report: InspectionReport? = nil
     @State private var errorMessage: String? = nil
+    @State private var checkFilter: CheckFilter = .all
+    @State private var summaryCopied = false
 
     var body: some View {
         NavigationStack {
@@ -254,11 +273,22 @@ struct InspectorView: View {
             }
             .navigationTitle("出荷前検査")
             .toolbar {
+                if let report {
+                    ToolbarItem(placement: .secondaryAction) {
+                        Button {
+                            copySummary(report)
+                        } label: {
+                            Label(summaryCopied ? "コピーしました" : "要約をコピー",
+                                  systemImage: summaryCopied ? "checkmark" : "doc.on.doc")
+                        }
+                        .disabled(isAnalyzing)
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         showingImporter = true
                     } label: {
-                        Label("ファイルを選ぶ", systemImage: "folder")
+                        Label("IPA / ZIPを選ぶ", systemImage: "folder")
                     }
                     .disabled(isAnalyzing)
                 }
@@ -278,9 +308,10 @@ struct InspectorView: View {
                 get: { errorMessage != nil },
                 set: { if !$0 { errorMessage = nil } }
             )) {
-                Button("OK", role: .cancel) {}
+                Button("閉じる", role: .cancel) {}
             } message: {
-                Text(errorMessage ?? "")
+                Text((errorMessage ?? "")
+                    + "\nIPA / ZIPファイルか確かめて、もう一度選んでください。")
             }
         }
     }
@@ -290,6 +321,7 @@ struct InspectorView: View {
             Image(systemName: "checkmark.shield")
                 .font(.system(size: 40, weight: .light))
                 .foregroundStyle(Theme.accent)
+                .accessibilityHidden(true)
             Text("IPAやプロジェクトZIPを\n出荷前に検査します")
                 .multilineTextAlignment(.center)
                 .font(.headline)
@@ -300,15 +332,18 @@ struct InspectorView: View {
             Button {
                 showingImporter = true
             } label: {
-                Label("ファイルを選ぶ", systemImage: "folder")
+                Label("IPA / ZIPを選ぶ", systemImage: "folder")
                     .padding(.horizontal, Theme.spaceM)
+                    .frame(minHeight: 44)
             }
             .primaryButton()
+            .disabled(isAnalyzing)
             if isAnalyzing {
-                ProgressView("解析中…")
+                ProgressView("ファイルを解析中…")
             }
         }
         .padding(Theme.spaceL)
+        .frame(maxWidth: 480)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.pageBackground)
     }
@@ -316,6 +351,7 @@ struct InspectorView: View {
     private func reportList(_ report: InspectionReport) -> some View {
         List {
             Section {
+                verdictRow(report)
                 InfoRow(label: "ファイル", value: report.fileName)
                 InfoRow(label: "アーカイブサイズ", value: Format.bytes(report.archiveSize))
                 InfoRow(label: "ファイル数", value: "\(report.entryCount)")
@@ -338,19 +374,39 @@ struct InspectorView: View {
             }
 
             Section {
-                ForEach(report.checks) { check in
-                    HStack(alignment: .top, spacing: Theme.spaceS + 4) {
-                        Image(systemName: iconName(for: check.level))
-                            .foregroundStyle(iconColor(for: check.level))
-                            .font(.body)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(check.title).font(.subheadline.weight(.medium))
-                            Text(check.detail)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                Picker("判定の絞り込み", selection: $checkFilter) {
+                    ForEach(CheckFilter.allCases) { filter in
+                        Text(filter.rawValue).tag(filter)
                     }
-                    .padding(.vertical, 2)
+                }
+                .pickerStyle(.segmented)
+                .frame(minHeight: 44)
+                .listRowSeparator(.hidden)
+
+                let visibleChecks = report.checks.filter { checkFilter.includes($0.level) }
+                if visibleChecks.isEmpty {
+                    Text("この絞り込みでは表示する判定がありません。「すべて」に戻すと全判定が見えます。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(visibleChecks) { check in
+                        HStack(alignment: .top, spacing: Theme.spaceM) {
+                            Image(systemName: iconName(for: check.level))
+                                .foregroundStyle(iconColor(for: check.level))
+                                .font(.body)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(check.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .monospacedDigit()
+                                Text(check.detail)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .accessibilityElement(children: .combine)
+                    }
                 }
             } header: {
                 Text("判定")
@@ -370,14 +426,17 @@ struct InspectorView: View {
             if !report.largestFiles.isEmpty {
                 Section {
                     ForEach(report.largestFiles, id: \.name) { item in
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 4) {
                             Text(item.name)
                                 .font(.caption)
                                 .lineLimit(2)
+                                .truncationMode(.middle)
                             Text(Format.bytes(item.size))
                                 .font(.caption2)
+                                .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
+                        .accessibilityElement(children: .combine)
                     }
                 } header: {
                     Text("大きいファイル")
@@ -388,11 +447,60 @@ struct InspectorView: View {
         .background(Theme.pageBackground)
         .overlay {
             if isAnalyzing {
-                ProgressView("解析中…")
+                ProgressView("ファイルを解析中…")
                     .padding(Theme.spaceL)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             }
         }
+    }
+
+    /// 概要の先頭に置く結論。要修正の件数だけを大きく出す。
+    private func verdictRow(_ report: InspectionReport) -> some View {
+        let warnCount = report.checks.filter { $0.level == .warn }.count
+        return HStack(spacing: Theme.spaceM) {
+            Image(systemName: warnCount > 0
+                  ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(warnCount > 0 ? Theme.accent : Color.secondary)
+                .accessibilityHidden(true)
+            Text(warnCount > 0 ? "要修正 \(warnCount)件" : "要修正はありません")
+                .font(.headline)
+                .monospacedDigit()
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// 検査結果の要約をコピーする（秘密情報の値は含めない）。
+    private func copySummary(_ report: InspectionReport) {
+        UIPasteboard.general.string = summaryText(report)
+        summaryCopied = true
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            summaryCopied = false
+        }
+    }
+
+    private func summaryText(_ report: InspectionReport) -> String {
+        var lines: [String] = []
+        lines.append("出荷前検査: \(report.fileName)")
+        lines.append("アーカイブ \(Format.bytes(report.archiveSize)) / "
+                     + "\(report.entryCount)ファイル / 展開後 \(Format.bytes(report.totalUncompressed))")
+        if let displayName = report.displayName {
+            lines.append("表示名: \(displayName)")
+        }
+        if let bundleID = report.bundleID {
+            lines.append("Bundle ID: \(bundleID)")
+        }
+        if let version = report.version {
+            lines.append("バージョン: " + (report.build.map { "\(version) (\($0))" } ?? version))
+        }
+        let warnCount = report.checks.filter { $0.level == .warn }.count
+        lines.append(warnCount > 0 ? "要修正 \(warnCount)件" : "要修正はありません")
+        for check in report.checks where check.level != .ok {
+            let mark = check.level == .warn ? "要修正" : "情報"
+            lines.append("[\(mark)] \(check.title) — \(check.detail)")
+        }
+        return lines.joined(separator: "\n")
     }
 
     private func iconName(for level: InspectionCheck.Level) -> String {
@@ -421,6 +529,8 @@ struct InspectorView: View {
                     try Inspector.analyze(fileName: name, data: data)
                 }.value
                 report = result
+                checkFilter = .all
+                summaryCopied = false
             } catch {
                 errorMessage = (error as? LocalizedError)?.errorDescription
                     ?? error.localizedDescription
