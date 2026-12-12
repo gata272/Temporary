@@ -28,7 +28,7 @@
     --glass-shadow:0 12px 32px rgb(0 0 0 / .45), 0 2px 8px rgb(0 0 0 / .3); }
 }
 *{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%}
+html{-webkit-text-size-adjust:100%;overflow-x:clip;overscroll-behavior-y:none}
 body{margin:0;color:var(--ink);background:var(--bg);
   font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;
   line-height:1.7;font-size:16px;font-variant-numeric:tabular-nums;
@@ -44,8 +44,8 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
     radial-gradient(640px 440px at -10% 30%, rgb(214 164 65 / .08), transparent 65%)}
 }
 .wrap{max-width:880px;margin:0 auto;padding:40px 24px 120px}
-h1{font-size:32px;line-height:1.3;margin:0;font-weight:600;letter-spacing:-.02em}
-.lede{color:var(--muted);margin:16px 0 0;max-width:38em}
+h1{font-size:32px;line-height:1.3;margin:0;font-weight:600;letter-spacing:-.02em;text-wrap:balance}
+.lede{color:var(--muted);margin:16px 0 0;max-width:38em;text-wrap:pretty}
 header{padding-bottom:8px}
 .drop{margin-top:24px;border:1.5px dashed rgb(111 106 97 / .45);border-radius:20px;
   padding:40px 24px;text-align:center;background:var(--surface);
@@ -64,6 +64,16 @@ button{font:inherit;min-height:48px;padding:8px 24px;border-radius:999px;cursor:
     inset 0 1px 0 rgb(255 255 255 / .6);
   transition:transform .15s var(--ease), background .2s var(--ease)}
 button:active{transform:scale(.97)}
+button:disabled:active{transform:none}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (hover:hover){
+  button:hover{background:var(--surface-2)}
+  button.primary:hover{background:var(--accent)}
+  .glassbar button:hover{background:rgb(255 255 255 / .35)}
+  .glassbar button.primary:hover{background:var(--accent)}
+  .seg button:hover{background:rgb(255 255 255 / .5)}
+  .seg button[aria-selected="true"]:hover{background:var(--surface)}
+}
 button.primary{color:var(--accent-ink);font-weight:600;border-color:transparent;
   background:rgb(199 62 29 / .92);
   -webkit-backdrop-filter:blur(12px) saturate(160%);backdrop-filter:blur(12px) saturate(160%);
@@ -112,7 +122,7 @@ button:disabled{opacity:.45;cursor:default}
 .progress{display:none;margin-top:24px}
 .progress.on{display:block}
 .bar{height:8px;border-radius:999px;overflow:hidden;background:var(--surface-2)}
-.bar>i{display:block;height:100%;width:0;background:var(--accent);border-radius:999px;transition:width .2s var(--ease)}
+.bar>i{display:block;height:100%;width:100%;background:var(--accent);border-radius:999px;transform:scaleX(0);transform-origin:left;transition:transform .2s var(--ease)}
 .progress p{font-size:13px;color:var(--muted);margin:8px 0 0}
 section.report{margin-top:40px;border-top:1px solid var(--line);padding-top:24px}
 section.report h2{font-size:22px;margin:0;line-height:1.4;font-weight:600;letter-spacing:-.01em;word-break:break-all}
@@ -150,7 +160,7 @@ footer{margin-top:40px;color:var(--muted);font-size:12px;border-top:1px solid va
 /* 判定の絞り込み（セグメンテッド） */
 .seg{display:flex;gap:2px;padding:3px;margin:16px 0 8px;max-width:420px;
   background:var(--surface-2);border-radius:999px}
-.seg button{flex:1;min-height:40px;padding:0 8px;border:0;background:transparent;
+.seg button{flex:1;min-height:44px;padding:0 8px;border:0;background:transparent;
   box-shadow:none;border-radius:999px;color:var(--muted);
   font-size:14px;font-weight:500}
 .seg button:active{transform:none}
@@ -177,7 +187,7 @@ footer{margin-top:40px;color:var(--muted);font-size:12px;border-top:1px solid va
 <div class="drop" id="drop">
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
   <p class="big">IPA / ZIPをここへドロップ</p>
-  <p>2つ入れると差分も表示します。下のバーからも選べます。ファイルは外へ送られません。</p>
+  <p>2つ入れると差分も表示します。ファイルは外へ送られません。</p>
   <input type="file" id="file" accept=".ipa,.zip" multiple hidden>
 </div>
 
@@ -188,13 +198,13 @@ footer{margin-top:40px;color:var(--muted);font-size:12px;border-top:1px solid va
 
 <main id="results"></main>
 
-<footer>仮設工房 — Temporary Lab / 検査はすべてブラウザ内（ZIP・binary plistパーサ自前実装）</footer>
+<footer>仮設工房 — Temporary Lab（ZIP・binary plistパーサ自前実装）</footer>
 </div>
 
 <nav class="glassbar" aria-label="操作">
   <button class="primary" id="barPick" type="button">ファイルを選ぶ</button>
-  <button id="barDemo" type="button">サンプル</button>
-  <button id="barClear" type="button" disabled>クリア</button>
+  <button id="barDemo" type="button">サンプルを検査</button>
+  <button id="barClear" type="button" disabled>結果を消す</button>
 </nav>
 <script>
 "use strict";
@@ -1012,7 +1022,7 @@ function setProgress(label, done, total){
   if(label === null){ box.classList.remove("on"); return; }
   box.classList.add("on");
   const pct = total > 0 ? Math.round(done / total * 100) : 0;
-  $("progressBar").style.width = pct + "%";
+  $("progressBar").style.transform = "scaleX(" + (pct / 100) + ")";
   $("progressText").textContent = label + (total > 1 ? "（" + done + " / " + total + "）" : "");
 }
 
@@ -1033,7 +1043,8 @@ async function handleFiles(fileList){
   }catch(err){
     $("results").innerHTML =
       '<section class="report"><h2>読めませんでした</h2><p class="empty">' +
-      esc(err.message || err) + "</p></section>";
+      esc(err.message || err) +
+      "。IPA / ZIPファイルか確かめて、もう一度ドロップしてください。</p></section>";
   }finally{
     setProgress(null);
     updateBar();
@@ -1045,8 +1056,8 @@ const LEVEL_LABEL = {ok: "問題なし", warn: "注意", err: "要修正"};
 function reportHtml(r, idx){
   const kindLabel = r.kind === "ipa" ? "IPA" : "プロジェクトZIP";
   let h = '<section class="report">';
-  h += '<p class="kind">' + kindLabel + " ・ " + __core.fmtBytes(r.totalSize) +
-       " ・ " + r.files.length + "ファイル</p>";
+  h += '<p class="kind">' + kindLabel + "　" + __core.fmtBytes(r.totalSize) +
+       "　" + r.files.length + "ファイル</p>";
   h += "<h2>" + esc(r.fileName) + "</h2>";
   h += '<div class="summary">' +
     '<span class="chip err">要修正 <b>' + r.counts.err + "</b></span>" +
@@ -1087,7 +1098,9 @@ function reportHtml(r, idx){
     checkFilter === "all" ? true :
     checkFilter === "err" ? c.level === "err" : c.level !== "ok");
   if(!visible.length)
-    h += '<p class="empty">この絞り込みに当てはまる判定はありません。</p>';
+    h += '<p class="empty">' + (checkFilter === "err"
+      ? "要修正はありません。「すべて」で全判定を確認できます。"
+      : "注意以上はありません。「すべて」で全判定を確認できます。") + "</p>";
   h += "<ul class='checks'>";
   const order = {err: 0, warn: 1, ok: 2};
   for(const c of [...visible].sort((a, b) => order[a.level] - order[b.level])){
@@ -1209,7 +1222,9 @@ function render(){
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 4000);
       }catch(err){
-        alert("書き出しに失敗しました: " + (err.message || err));
+        const label = btn.textContent;
+        btn.textContent = "書き出せませんでした。もう一度お試しください";
+        setTimeout(() => { btn.textContent = label; }, 2400);
       }finally{
         btn.disabled = false;
         setProgress(null);
