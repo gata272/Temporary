@@ -1,0 +1,1137 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>IPA/ZIP出荷前検査 — 仮設工房</title>
+<meta name="description" content="IPAやプロジェクトZIPをブラウザ内で検査します。LiveContainer・GHUploader前提のチェック、差分表示、ゴミ除去ZIPの書き出し。ファイルは端末の外へ送られません。">
+<style>
+:root{
+  --bg:#faf8f4; --surface:#ffffff; --ink:#1c1a17; --muted:#6f6a61;
+  --line:#e3ded3; --accent:#c73e1d; --accent-ink:#ffffff;
+  --ok:#2e6b34; --warn:#9a6a00; --err:#c73e1d;
+  --ok-bg:#eef4ee; --warn-bg:#faf3e0; --err-bg:#fbeeea;
+}
+@media (prefers-color-scheme:dark){
+  :root{ --bg:#16140f; --surface:#201d17; --ink:#f0ece2; --muted:#a39c8d;
+    --line:#37332a; --accent:#e05a35; --ok:#7fc98a; --warn:#e0b95c; --err:#f08a6d;
+    --ok-bg:#1d2a1e; --warn-bg:#2e2817; --err-bg:#33201a; }
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;color:var(--ink);
+  background:
+    radial-gradient(560px 320px at 85% -60px, rgba(199,62,29,.10), transparent 70%),
+    var(--bg);
+  font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;
+  line-height:1.7;font-size:16px;font-variant-numeric:tabular-nums}
+.wrap{max-width:880px;margin:0 auto;padding:40px 24px 120px}
+h1{font-size:32px;line-height:1.3;margin:0;font-weight:700}
+.lede{color:var(--muted);margin:16px 0 0;max-width:38em}
+header{border-bottom:2px solid var(--ink);padding-bottom:24px}
+.drop{margin-top:24px;border:1.5px dashed var(--muted);border-radius:16px;
+  padding:40px 24px;text-align:center;background:var(--surface)}
+.drop.over{border-color:var(--accent);border-style:solid}
+.drop svg{width:40px;height:40px;stroke:var(--accent);fill:none;stroke-width:1.6;
+  stroke-linecap:round;stroke-linejoin:round}
+.drop p{margin:8px 0;color:var(--muted)}
+.drop .big{color:var(--ink);font-size:18px;font-weight:600;margin:0}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:16px}
+button{font:inherit;min-height:44px;padding:8px 24px;border-radius:999px;cursor:pointer;
+  border:1.5px solid var(--ink);background:var(--surface);color:var(--ink)}
+button{transition:transform .18s ease, background .18s ease}
+button:active{transform:scale(.97)}
+button.primary{color:var(--accent-ink);font-weight:600;border-color:rgba(255,255,255,.35);
+  background:rgba(199,62,29,.82);
+  -webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.45), 0 8px 24px rgba(199,62,29,.25)}
+@media (prefers-color-scheme:dark){
+  button.primary{background:rgba(224,90,53,.85)}
+}
+@media (prefers-reduced-motion:reduce){
+  *{transition:none !important}
+  button:active{transform:none}
+}
+/* 浮遊する下部バー（ガラス） */
+.glassbar{position:fixed;left:50%;transform:translateX(-50%);
+  bottom:calc(16px + env(safe-area-inset-bottom));z-index:10;
+  display:flex;gap:8px;padding:8px;border-radius:28px;
+  background:rgba(250,248,244,.55);
+  -webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%);
+  border:1px solid rgba(255,255,255,.5);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.5), 0 12px 32px rgba(28,26,23,.16)}
+.glassbar button{border:none;background:transparent;border-radius:20px;padding:8px 16px}
+.glassbar button.primary{border-radius:20px}
+@media (prefers-color-scheme:dark){
+  .glassbar{background:rgba(32,29,23,.55);border-color:rgba(255,255,255,.14);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.14), 0 12px 32px rgba(0,0,0,.45)}
+}
+button:disabled{opacity:.45;cursor:default}
+.note{font-size:13px;color:var(--muted);margin-top:16px}
+.progress{display:none;margin-top:24px}
+.progress.on{display:block}
+.bar{height:8px;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:var(--surface)}
+.bar>i{display:block;height:100%;width:0;background:var(--accent);transition:width .15s}
+.progress p{font-size:13px;color:var(--muted);margin:8px 0 0}
+section.report{margin-top:40px;border-top:1px solid var(--line);padding-top:24px}
+section.report h2{font-size:22px;margin:0;line-height:1.4;word-break:break-all}
+.kind{font-size:12px;letter-spacing:.12em;color:var(--muted)}
+.summary{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+.chip{font-size:13px;border:1px solid var(--line);border-radius:999px;padding:4px 16px;background:var(--surface)}
+.chip b{font-weight:700}
+.chip.ok{color:var(--ok)} .chip.warn{color:var(--warn)} .chip.err{color:var(--err)}
+h3{font-size:16px;margin:24px 0 8px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top;word-break:break-all}
+th{color:var(--muted);font-weight:600;width:34%}
+ul.checks{list-style:none;margin:0;padding:0}
+ul.checks li{display:grid;grid-template-columns:88px 1fr;gap:16px;padding:16px 8px;
+  border-bottom:1px solid var(--line);align-items:start}
+.level{font-size:12px;font-weight:700;letter-spacing:.06em;text-align:center;
+  border-radius:999px;padding:4px 8px;margin-top:2px}
+.level.ok{color:var(--ok);background:var(--ok-bg)}
+.level.warn{color:var(--warn);background:var(--warn-bg)}
+.level.err{color:var(--err);background:var(--err-bg)}
+.check-title{font-weight:600}
+.check-detail{color:var(--muted);font-size:14px}
+.check-fix{font-size:14px}
+.check-fix::before{content:"直し方: ";color:var(--accent);font-weight:600}
+.fw{margin:8px 0}
+.fw-row{display:grid;grid-template-columns:1fr auto;gap:8px 16px;font-size:14px;padding:8px 0;border-bottom:1px solid var(--line)}
+.fw-bar{grid-column:1/-1;height:6px;background:var(--surface);border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.fw-bar>i{display:block;height:100%;background:var(--accent)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em}
+.diff-add{color:var(--ok)} .diff-del{color:var(--err)}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:24px}
+.empty{color:var(--muted);font-size:14px}
+footer{margin-top:40px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:16px}
+@media (max-width:520px){
+  .wrap{padding:24px 16px 48px}
+  h1{font-size:26px}
+  ul.checks li{grid-template-columns:72px 1fr;gap:8px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>IPA/ZIP出荷前検査</h1>
+  <p class="lede">IPAはLiveContainerに入れる前に、プロジェクトZIPはGHUploaderへ上げる前に。空白アイコン、拡張の混入、.githubの消失、schemeの不一致、秘密情報の混入を、端末の中だけで検査します。</p>
+</header>
+
+<div class="drop" id="drop">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+  <p class="big">IPA / ZIPをここへドロップ</p>
+  <p>2つ入れると差分も表示します。下のバーからも選べます。ファイルは外へ送られません。</p>
+  <input type="file" id="file" accept=".ipa,.zip" multiple hidden>
+</div>
+
+<div class="progress" id="progress" role="status" aria-live="polite">
+  <div class="bar"><i id="progressBar"></i></div>
+  <p id="progressText"></p>
+</div>
+
+<main id="results"></main>
+
+<footer>仮設工房 — Temporary Lab / 検査はすべてブラウザ内（ZIP・binary plistパーサ自前実装）</footer>
+</div>
+
+<nav class="glassbar" aria-label="操作">
+  <button class="primary" id="barPick" type="button">ファイルを選ぶ</button>
+  <button id="barDemo" type="button">サンプル</button>
+  <button id="barClear" type="button" disabled>クリア</button>
+</nav>
+<script>
+"use strict";
+/*CORE-BEGIN*/
+/* ===== コア: ZIP / plist / 検査ロジック（Nodeテスト用に切り出し可能） ===== */
+const __core = (() => {
+
+// ---------- 基本ユーティリティ ----------
+const td = new TextDecoder("utf-8", {fatal:false});
+const te = new TextEncoder();
+function fmtBytes(n){
+  if(n == null || isNaN(n)) return "—";
+  if(n < 1024) return n + " B";
+  const u = ["KB","MB","GB"]; let v = n/1024, i = 0;
+  while(v >= 1024 && i < u.length-1){ v /= 1024; i++; }
+  return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + " " + u[i];
+}
+const yieldNow = () => new Promise(r => setTimeout(r, 0));
+
+// ---------- CRC32 ----------
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for(let n = 0; n < 256; n++){
+    let c = n;
+    for(let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(bytes){
+  let c = 0xFFFFFFFF;
+  for(let i = 0; i < bytes.length; i++)
+    c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+// ---------- ZIP 読み取り ----------
+function parseZip(bytes){
+  if(bytes.length < 22) throw new Error("ファイルが小さすぎます（ZIPではありません）");
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  // EOCD を末尾から探す（コメント最大64KB）
+  let eocd = -1;
+  const minPos = Math.max(0, bytes.length - 22 - 65536);
+  for(let i = bytes.length - 22; i >= minPos; i--){
+    if(dv.getUint32(i, true) === 0x06054b50){ eocd = i; break; }
+  }
+  if(eocd < 0) throw new Error("ZIPの目次（EOCD）が見つかりません");
+  let count = dv.getUint16(eocd + 10, true);
+  let cdSize = dv.getUint32(eocd + 12, true);
+  let cdOffset = dv.getUint32(eocd + 16, true);
+  // ZIP64
+  if(count === 0xFFFF || cdSize === 0xFFFFFFFF || cdOffset === 0xFFFFFFFF){
+    // ZIP64 EOCD locator は EOCD の直前20バイト
+    const loc = eocd - 20;
+    if(loc >= 0 && dv.getUint32(loc, true) === 0x07064b50){
+      const z64 = Number(dv.getBigUint64(loc + 8, true));
+      if(dv.getUint32(z64, true) === 0x06064b50){
+        count = Number(dv.getBigUint64(z64 + 32, true));
+        cdSize = Number(dv.getBigUint64(z64 + 40, true));
+        cdOffset = Number(dv.getBigUint64(z64 + 48, true));
+      }
+    }
+  }
+  const entries = [];
+  let p = cdOffset;
+  for(let i = 0; i < count; i++){
+    if(p + 46 > bytes.length || dv.getUint32(p, true) !== 0x02014b50)
+      throw new Error("ZIP中央ディレクトリが壊れています（" + i + "件目）");
+    const method = dv.getUint16(p + 10, true);
+    const crc = dv.getUint32(p + 16, true);
+    let compSize = dv.getUint32(p + 20, true);
+    let size = dv.getUint32(p + 24, true);
+    const nameLen = dv.getUint16(p + 28, true);
+    const extraLen = dv.getUint16(p + 30, true);
+    const commentLen = dv.getUint16(p + 32, true);
+    let localOffset = dv.getUint32(p + 42, true);
+    const nameBytes = bytes.subarray(p + 46, p + 46 + nameLen);
+    const name = td.decode(nameBytes);
+    // ZIP64 extra field
+    let q = p + 46 + nameLen;
+    const extraEnd = q + extraLen;
+    while(q + 4 <= extraEnd){
+      const tag = dv.getUint16(q, true), len = dv.getUint16(q + 2, true);
+      if(tag === 0x0001){
+        let r = q + 4;
+        if(size === 0xFFFFFFFF){ size = Number(dv.getBigUint64(r, true)); r += 8; }
+        if(compSize === 0xFFFFFFFF){ compSize = Number(dv.getBigUint64(r, true)); r += 8; }
+        if(localOffset === 0xFFFFFFFF){ localOffset = Number(dv.getBigUint64(r, true)); r += 8; }
+      }
+      q += 4 + len;
+    }
+    entries.push({name, method, crc, compSize, size, localOffset,
+                  isDir: name.endsWith("/")});
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+
+async function extractEntry(bytes, entry){
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const p = entry.localOffset;
+  if(p + 30 > bytes.length || dv.getUint32(p, true) !== 0x04034b50)
+    throw new Error("ローカルヘッダが壊れています: " + entry.name);
+  const nameLen = dv.getUint16(p + 26, true);
+  const extraLen = dv.getUint16(p + 28, true);
+  const start = p + 30 + nameLen + extraLen;
+  const comp = bytes.subarray(start, start + entry.compSize);
+  if(entry.method === 0) return comp.slice();
+  if(entry.method === 8){
+    if(typeof DecompressionStream === "undefined")
+      throw new Error("このブラウザはdeflate展開（DecompressionStream）に未対応です");
+    const stream = new Blob([comp]).stream()
+      .pipeThrough(new DecompressionStream("deflate-raw"));
+    const buf = await new Response(stream).arrayBuffer();
+    return new Uint8Array(buf);
+  }
+  throw new Error("未対応の圧縮方式 " + entry.method + ": " + entry.name);
+}
+
+// ---------- ZIP 書き出し（store方式） ----------
+function buildZip(files){
+  // files: [{name, data:Uint8Array}]
+  const chunks = [], central = [];
+  let offset = 0;
+  const now = new Date();
+  const dosTime = ((now.getHours() << 11) | (now.getMinutes() << 5) |
+                   Math.floor(now.getSeconds() / 2)) & 0xFFFF;
+  const dosDate = (((Math.max(1980, now.getFullYear()) - 1980) << 9) |
+                   ((now.getMonth() + 1) << 5) | now.getDate()) & 0xFFFF;
+  for(const f of files){
+    const nameBytes = te.encode(f.name);
+    const data = f.data;
+    const crc = crc32(data);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);            // version needed
+    local.setUint16(6, 0x0800, true);        // UTF-8 flag
+    local.setUint16(8, 0, true);             // store
+    local.setUint16(10, dosTime, true);
+    local.setUint16(12, dosDate, true);
+    local.setUint32(14, crc, true);
+    local.setUint32(18, data.length, true);
+    local.setUint32(22, data.length, true);
+    local.setUint16(26, nameBytes.length, true);
+    local.setUint16(28, 0, true);
+    chunks.push(new Uint8Array(local.buffer), nameBytes, data);
+
+    const cen = new DataView(new ArrayBuffer(46));
+    cen.setUint32(0, 0x02014b50, true);
+    cen.setUint16(4, 20, true);
+    cen.setUint16(6, 20, true);
+    cen.setUint16(8, 0x0800, true);
+    cen.setUint16(10, 0, true);
+    cen.setUint16(12, dosTime, true);
+    cen.setUint16(14, dosDate, true);
+    cen.setUint32(16, crc, true);
+    cen.setUint32(20, data.length, true);
+    cen.setUint32(24, data.length, true);
+    cen.setUint16(28, nameBytes.length, true);
+    cen.setUint32(42, offset, true);
+    central.push(new Uint8Array(cen.buffer), nameBytes);
+    offset += 30 + nameBytes.length + data.length;
+  }
+  const cdOffset = offset;
+  let cdSize = 0;
+  for(const c of central) cdSize += c.length;
+  const eocd = new DataView(new ArrayBuffer(22));
+  eocd.setUint32(0, 0x06054b50, true);
+  eocd.setUint16(8, files.length, true);
+  eocd.setUint16(10, files.length, true);
+  eocd.setUint32(12, cdSize, true);
+  eocd.setUint32(16, cdOffset, true);
+  const all = [...chunks, ...central, new Uint8Array(eocd.buffer)];
+  let total = 0; for(const a of all) total += a.length;
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for(const a of all){ out.set(a, pos); pos += a.length; }
+  return out;
+}
+
+// ---------- plist 解析（binary / XML） ----------
+function parseBinaryPlist(bytes){
+  if(bytes.length < 40 || td.decode(bytes.subarray(0, 6)) !== "bplist")
+    throw new Error("binary plistではありません");
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const trailer = bytes.length - 32;
+  const offsetIntSize = bytes[trailer + 6];
+  const refSize = bytes[trailer + 7];
+  const numObjects = Number(dv.getBigUint64(trailer + 8, false));
+  const topObject = Number(dv.getBigUint64(trailer + 16, false));
+  const offsetTableOffset = Number(dv.getBigUint64(trailer + 24, false));
+  function readIntAt(pos, size){
+    let v = 0;
+    for(let i = 0; i < size; i++) v = v * 256 + bytes[pos + i];
+    return v;
+  }
+  const offsets = [];
+  for(let i = 0; i < numObjects; i++)
+    offsets.push(readIntAt(offsetTableOffset + i * offsetIntSize, offsetIntSize));
+  const cache = new Array(numObjects);
+  function parseObject(idx){
+    if(idx in cache && cache[idx] !== undefined) return cache[idx];
+    let p = offsets[idx];
+    const marker = bytes[p++];
+    const type = marker >> 4;
+    let info = marker & 0x0F;
+    function readLength(){
+      if(info !== 0x0F) return info;
+      const m = bytes[p++];
+      const sz = 1 << (m & 0x0F);
+      const v = readIntAt(p, sz); p += sz;
+      return v;
+    }
+    let result;
+    switch(type){
+      case 0x0:
+        if(info === 0x0) result = null;
+        else if(info === 0x8) result = false;
+        else if(info === 0x9) result = true;
+        else result = null;
+        break;
+      case 0x1: { // int
+        const sz = 1 << info;
+        if(sz === 16){ result = Number(dv.getBigInt64(p + 8, false)); }
+        else if(sz === 8){ result = Number(dv.getBigInt64(p, false)); }
+        else result = readIntAt(p, sz);
+        p += sz;
+        break;
+      }
+      case 0x2: { // real
+        const sz = 1 << info;
+        result = sz === 4 ? dv.getFloat32(p, false) : dv.getFloat64(p, false);
+        p += sz;
+        break;
+      }
+      case 0x3: { // date: 2001-01-01 からの秒
+        const sec = dv.getFloat64(p, false); p += 8;
+        result = new Date(Date.UTC(2001, 0, 1) + sec * 1000);
+        break;
+      }
+      case 0x4: { // data
+        const len = readLength();
+        result = bytes.slice(p, p + len); p += len;
+        break;
+      }
+      case 0x5: { // ASCII
+        const len = readLength();
+        result = td.decode(bytes.subarray(p, p + len)); p += len;
+        break;
+      }
+      case 0x6: { // UTF-16BE
+        const len = readLength();
+        let s = "";
+        for(let i = 0; i < len; i++)
+          s += String.fromCharCode(dv.getUint16(p + i * 2, false));
+        result = s; p += len * 2;
+        break;
+      }
+      case 0x8: { // UID
+        result = {uid: readIntAt(p, info + 1)};
+        break;
+      }
+      case 0xA: case 0xC: { // array / set
+        const len = readLength();
+        const refs = [];
+        for(let i = 0; i < len; i++){ refs.push(readIntAt(p, refSize)); p += refSize; }
+        result = refs.map(parseObject);
+        break;
+      }
+      case 0xD: { // dict
+        const len = readLength();
+        const keyRefs = [], valRefs = [];
+        for(let i = 0; i < len; i++){ keyRefs.push(readIntAt(p, refSize)); p += refSize; }
+        for(let i = 0; i < len; i++){ valRefs.push(readIntAt(p, refSize)); p += refSize; }
+        result = {};
+        for(let i = 0; i < len; i++) result[String(parseObject(keyRefs[i]))] = parseObject(valRefs[i]);
+        break;
+      }
+      default:
+        throw new Error("未対応のbinary plist型: 0x" + type.toString(16));
+    }
+    cache[idx] = result;
+    return result;
+  }
+  return parseObject(topObject);
+}
+
+function parseXmlPlist(text){
+  // 最小限のXML plistパーサ（dict/array/string/integer/real/true/false/data/date/key）
+  let pos = 0;
+  const len = text.length;
+  function skipMisc(){
+    for(;;){
+      while(pos < len && /\s/.test(text[pos])) pos++;
+      if(text.startsWith("<?", pos)){ const e = text.indexOf("?>", pos); pos = e < 0 ? len : e + 2; }
+      else if(text.startsWith("<!--", pos)){ const e = text.indexOf("-->", pos); pos = e < 0 ? len : e + 3; }
+      else if(text.startsWith("<!DOCTYPE", pos)){ const e = text.indexOf(">", pos); pos = e < 0 ? len : e + 1; }
+      else break;
+    }
+  }
+  function decodeEntities(s){
+    return s.replace(/&(#x[0-9a-fA-F]+|#\d+|lt|gt|amp|quot|apos);/g, (m, e) => {
+      if(e[0] === "#") return String.fromCodePoint(
+        e[1] === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10));
+      return {lt:"<", gt:">", amp:"&", quot:'"', apos:"'"}[e];
+    });
+  }
+  function readTag(){
+    // 現在位置は '<'。{name, closing, selfClosing} を返し、pos を '>' の次へ
+    const end = text.indexOf(">", pos);
+    if(end < 0) throw new Error("XMLが途中で終わっています");
+    let inner = text.slice(pos + 1, end).trim();
+    pos = end + 1;
+    const closing = inner.startsWith("/");
+    if(closing) inner = inner.slice(1).trim();
+    const selfClosing = inner.endsWith("/");
+    if(selfClosing) inner = inner.slice(0, -1).trim();
+    const name = inner.split(/\s/)[0];
+    return {name, closing, selfClosing};
+  }
+  function readTextUntilClose(name){
+    const close = "</" + name + ">";
+    const e = text.indexOf(close, pos);
+    if(e < 0) throw new Error("閉じタグがありません: " + name);
+    const s = text.slice(pos, e);
+    pos = e + close.length;
+    return s;
+  }
+  function parseValue(){
+    skipMisc();
+    if(pos >= len) throw new Error("XML plistが空です");
+    const tag = readTag();
+    if(tag.name === "plist"){ const v = parseValue(); skipMisc(); return v; }
+    if(tag.selfClosing){
+      if(tag.name === "true") return true;
+      if(tag.name === "false") return false;
+      if(tag.name === "dict") return {};
+      if(tag.name === "array") return [];
+      if(tag.name === "string" || tag.name === "key") return "";
+      return null;
+    }
+    switch(tag.name){
+      case "dict": {
+        const obj = {};
+        for(;;){
+          skipMisc();
+          if(text.startsWith("</dict>", pos)){ pos += 7; break; }
+          const kt = readTag();
+          if(kt.name !== "key") throw new Error("dict内にkey以外があります: " + kt.name);
+          const key = kt.selfClosing ? "" : decodeEntities(readTextUntilClose("key"));
+          obj[key] = parseValue();
+        }
+        return obj;
+      }
+      case "array": {
+        const arr = [];
+        for(;;){
+          skipMisc();
+          if(text.startsWith("</array>", pos)){ pos += 8; break; }
+          arr.push(parseValue());
+        }
+        return arr;
+      }
+      case "string": case "key":
+        return decodeEntities(readTextUntilClose(tag.name));
+      case "integer":
+        return parseInt(readTextUntilClose("integer").trim(), 10);
+      case "real":
+        return parseFloat(readTextUntilClose("real").trim());
+      case "true": readTextUntilClose("true"); return true;
+      case "false": readTextUntilClose("false"); return false;
+      case "date":
+        return new Date(readTextUntilClose("date").trim());
+      case "data": {
+        const b64 = readTextUntilClose("data").replace(/\s/g, "");
+        const bin = atob(b64);
+        const out = new Uint8Array(bin.length);
+        for(let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+      }
+      default:
+        throw new Error("未対応のplistタグ: " + tag.name);
+    }
+  }
+  return parseValue();
+}
+
+function parsePlist(bytes){
+  const head = td.decode(bytes.subarray(0, Math.min(64, bytes.length))).trimStart();
+  if(head.startsWith("bplist")) return parseBinaryPlist(bytes);
+  if(head.startsWith("<")) return parseXmlPlist(td.decode(bytes));
+  if(head.startsWith("{") || head.startsWith("[")) return JSON.parse(td.decode(bytes));
+  throw new Error("plistの形式を判別できません");
+}
+
+// ---------- 秘密情報スキャン（値は返さない） ----------
+const SECRET_PATTERNS = [
+  ["GitHub fine-grained PAT", /github_pat_[A-Za-z0-9_]{20,}/],
+  ["GitHubトークン", /gh[pousr]_[A-Za-z0-9]{30,}/],
+  ["AWSアクセスキー", /AKIA[0-9A-Z]{16}/],
+  ["秘密鍵(PEM)", /-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/],
+  ["OpenAI系APIキー", /sk-(?:proj-)?[A-Za-z0-9_-]{20,}/],
+  ["Slackトークン", /xox[baprs]-[A-Za-z0-9-]{10,}/],
+  ["Google APIキー", /AIza[0-9A-Za-z_-]{30,}/],
+  ["Stripe秘密キー", /[sr]k_live_[A-Za-z0-9]{20,}/],
+];
+function scanSecrets(text){
+  const found = [];
+  for(const [kind, re] of SECRET_PATTERNS)
+    if(re.test(text)) found.push(kind);
+  return found;
+}
+
+// ---------- ゴミ判定 ----------
+function isJunk(name){
+  const parts = name.split("/");
+  const base = parts[parts.length - 1];
+  if(base === ".DS_Store") return true;
+  if(parts.includes("__MACOSX")) return true;
+  if(base.startsWith("._")) return true;               // AppleDouble
+  if(parts.includes(".git")) return true;
+  if(parts[0] === "build" || parts.includes("DerivedData")) return true;
+  if(base === "Thumbs.db" || base === "desktop.ini") return true;
+  return false;
+}
+
+const TEXT_EXT = /\.(swift|yml|yaml|json|md|txt|plist|pbxproj|entitlements|xml|html|css|js|ts|py|sh|xcconfig|strings|gitignore|toml|lock)$/i;
+const PRIVACY_KEYS = [
+  "NSCameraUsageDescription","NSMicrophoneUsageDescription",
+  "NSPhotoLibraryUsageDescription","NSPhotoLibraryAddUsageDescription",
+  "NSLocationWhenInUseUsageDescription","NSLocationAlwaysAndWhenInUseUsageDescription",
+  "NSContactsUsageDescription","NSCalendarsUsageDescription",
+  "NSRemindersUsageDescription","NSHealthShareUsageDescription",
+  "NSHealthUpdateUsageDescription","NSMotionUsageDescription",
+  "NSBluetoothAlwaysUsageDescription","NSLocalNetworkUsageDescription",
+  "NSUserTrackingUsageDescription","NSSpeechRecognitionUsageDescription",
+  "NSFaceIDUsageDescription","NSAppleMusicUsageDescription",
+];
+
+// ---------- 検査本体 ----------
+async function inspectArchive(fileName, bytes, onProgress){
+  const progress = onProgress || (() => {});
+  progress("目次を読んでいます", 0, 1);
+  const entries = parseZip(bytes);
+  const files = entries.filter(e => !e.isDir);
+  const checks = [];
+  const add = (level, title, detail, fix) =>
+    checks.push({level, title, detail: detail || "", fix: fix || ""});
+
+  const appMatch = files.map(e => e.name.match(/^Payload\/([^/]+\.app)\//)).find(Boolean);
+  const kind = appMatch ? "ipa" : "zip";
+  const info = {};
+  let frameworks = [], privacyKeys = [], urlSchemes = [], appex = [];
+
+  // 共通: ゴミ・大容量・パス衝突
+  const junk = files.filter(e => isJunk(e.name));
+  const bigFiles = files.filter(e => e.size > 50 * 1024 * 1024);
+  const seenLower = new Map(); const collisions = [];
+  for(const e of files){
+    const k = e.name.toLowerCase();
+    if(seenLower.has(k) && seenLower.get(k) !== e.name) collisions.push(e.name);
+    seenLower.set(k, e.name);
+  }
+
+  // 秘密情報スキャン（テキスト系のみ、件数と合計サイズに上限）
+  const secrets = [];
+  const scanTargets = files.filter(e =>
+    TEXT_EXT.test(e.name) && e.size > 0 && e.size <= 1024 * 1024 && !isJunk(e.name));
+  let scanned = 0;
+  for(const e of scanTargets.slice(0, 400)){
+    try{
+      const data = await extractEntry(bytes, e);
+      if(data.includes(0)) continue;
+      const found = scanSecrets(td.decode(data));
+      for(const k of found) secrets.push({file: e.name, kind: k});
+    }catch(_){ /* 展開できないものは後段で扱う */ }
+    if(++scanned % 20 === 0){
+      progress("秘密情報をスキャン中", scanned, Math.min(scanTargets.length, 400));
+      await yieldNow();
+    }
+  }
+
+  if(kind === "ipa"){
+    const appDir = "Payload/" + appMatch[1] + "/";
+    info["アプリ"] = appMatch[1];
+    const plistEntry = files.find(e => e.name === appDir + "Info.plist");
+    let plist = null;
+    if(!plistEntry){
+      add("err", "Info.plistがありません", appDir + "Info.plist が見つかりません。",
+          "ビルド成果物の .app をそのまま Payload に入れてzipし直してください。");
+    }else{
+      try{
+        plist = parsePlist(await extractEntry(bytes, plistEntry));
+      }catch(err){
+        add("err", "Info.plistを読めません", String(err.message || err),
+            "Info.plistが壊れている可能性があります。再ビルドしてください。");
+      }
+    }
+    if(plist){
+      const displayName = plist.CFBundleDisplayName || plist.CFBundleName || "";
+      info["表示名"] = displayName || "（なし）";
+      info["Bundle ID"] = plist.CFBundleIdentifier || "（なし）";
+      info["バージョン"] = (plist.CFBundleShortVersionString || "?") +
+        " (" + (plist.CFBundleVersion || "?") + ")";
+      info["最低iOS"] = plist.MinimumOSVersion || plist.LSMinimumSystemVersion || "（記載なし）";
+      info["実行ファイル"] = plist.CFBundleExecutable || "（なし）";
+      if(!plist.CFBundleIdentifier)
+        add("err", "Bundle IDがありません", "CFBundleIdentifier が空です。",
+            "プロジェクトの PRODUCT_BUNDLE_IDENTIFIER を設定してください。");
+      else add("ok", "Bundle ID", plist.CFBundleIdentifier);
+      if(!displayName)
+        add("warn", "表示名がありません", "ホーム画面では実行ファイル名が表示されます。",
+            "INFOPLIST_KEY_CFBundleDisplayName を設定してください。");
+      // アイコン
+      const iconNames = [];
+      const icons = plist.CFBundleIcons && plist.CFBundleIcons.CFBundlePrimaryIcon;
+      if(icons && Array.isArray(icons.CFBundleIconFiles)) iconNames.push(...icons.CFBundleIconFiles);
+      if(Array.isArray(plist.CFBundleIconFiles)) iconNames.push(...plist.CFBundleIconFiles);
+      const iconEntries = files.filter(e => {
+        if(!e.name.startsWith(appDir)) return false;
+        const base = e.name.slice(appDir.length);
+        if(base.includes("/")) return false;
+        return /\.png$/i.test(base) &&
+          (iconNames.some(n => base.startsWith(n)) || /^AppIcon/i.test(base) || /icon/i.test(base));
+      });
+      const hasAssetsCar = files.some(e => e.name === appDir + "Assets.car");
+      if(iconEntries.length){
+        const biggest = Math.max(...iconEntries.map(e => e.size));
+        info["アイコン"] = iconEntries.length + "ファイル・最大 " + fmtBytes(biggest);
+        if(biggest < 3000)
+          add("warn", "アイコンが極端に小さい", "最大でも " + fmtBytes(biggest) + " しかありません。空白・単色の可能性があります。",
+              "1024pxのアイコン画像がAssets.xcassetsに入っているか確認してください。");
+        else add("ok", "アイコンあり", iconEntries.length + "ファイル、最大 " + fmtBytes(biggest));
+      }else if(hasAssetsCar){
+        info["アイコン"] = "Assets.car内（画像は直接確認できません）";
+        add("warn", "アイコンはAssets.carの中", "画像ファイルとしては見えないため、空白かどうかはこの検査では分かりません。",
+            "LiveContainerのアイコン表示で目視確認してください。");
+      }else{
+        info["アイコン"] = "なし";
+        add("err", "アイコンがありません", "ホーム画面で空白アイコンになります。",
+            "AppIcon.appiconsetに1024px画像を入れて再ビルドしてください。");
+      }
+      // プライバシーキー
+      for(const k of PRIVACY_KEYS){
+        if(k in plist){
+          privacyKeys.push({key: k, value: String(plist[k] ?? "")});
+          if(!String(plist[k] ?? "").trim())
+            add("warn", "プライバシー説明文が空: " + k, "空だと審査・実行時に問題になることがあります。",
+                "Info.plistの該当キーに用途を一文入れてください。");
+        }
+      }
+      if(privacyKeys.length)
+        add("ok", "プライバシーキー " + privacyKeys.length + "件",
+            privacyKeys.map(p => p.key.replace(/^NS|UsageDescription$/g, "")).join(" / "));
+      // URLスキーム
+      const types = plist.CFBundleURLTypes;
+      if(Array.isArray(types))
+        for(const t of types)
+          if(t && Array.isArray(t.CFBundleURLSchemes)) urlSchemes.push(...t.CFBundleURLSchemes);
+      if(urlSchemes.length) info["URLスキーム"] = urlSchemes.join(", ");
+    }
+    // 拡張
+    appex = [...new Set(files
+      .map(e => e.name.match(/\/([^/]+\.appex)\//)).filter(Boolean).map(m => m[1]))];
+    if(appex.length)
+      add("warn", "拡張（.appex）が入っています: " + appex.join(", "),
+          "LiveContainerでは拡張は登録されず、ウィジェット等は動きません。SideStore単体インストールなら使えますがApp IDを消費します。",
+          "LiveContainer専用なら拡張ターゲットを外してビルドし直すと軽くなります。");
+    else add("ok", "拡張なし", "LiveContainerでそのまま使える構成です。");
+    // 署名
+    const signed = files.some(e => e.name.includes("_CodeSignature/"));
+    const provision = files.some(e => e.name.endsWith("embedded.mobileprovision"));
+    info["署名"] = signed ? "あり" + (provision ? "（プロファイル同梱）" : "") : "なし（未署名）";
+    if(!signed)
+      add("ok", "未署名IPA", "LiveContainerが自分の証明書で署名し直す前提では正常です。");
+    else if(provision)
+      add("warn", "署名とプロファイルが同梱されています",
+          "配布用署名のIPAの可能性があります。LiveContainerでは署名し直されます。",
+          "自作アプリなら未署名ビルド（CODE_SIGNING_ALLOWED=NO）で十分です。");
+    else add("ok", "署名あり", "プロファイルは同梱されていません。");
+    // Frameworks内訳
+    const fwMap = new Map();
+    for(const e of files){
+      const m = e.name.match(/\/Frameworks\/([^/]+)\//);
+      if(m) fwMap.set(m[1], (fwMap.get(m[1]) || 0) + e.size);
+    }
+    frameworks = [...fwMap.entries()].map(([name, size]) => ({name, size}))
+      .sort((a, b) => b.size - a.size);
+    // 実行ファイルの有無
+    if(plist && plist.CFBundleExecutable){
+      const exe = files.find(e => e.name === appDir + plist.CFBundleExecutable);
+      if(!exe) add("err", "実行ファイルがありません", plist.CFBundleExecutable + " が .app 内にありません。",
+                   "ビルドが途中で失敗していないか確認してください。");
+      else info["実行ファイルサイズ"] = fmtBytes(exe.size);
+    }
+  }else{
+    // ---- プロジェクトZIP ----
+    const workflows = files.filter(e =>
+      /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i.test(e.name));
+    const projDirs = [...new Set(files
+      .map(e => e.name.match(/(^|\/)([^/]+\.xcodeproj)\//)).filter(Boolean)
+      .map(m => m[2]))];
+    const schemes = [...new Set(files
+      .map(e => e.name.match(/xcshareddata\/xcschemes\/([^/]+)\.xcscheme$/))
+      .filter(Boolean).map(m => m[1]))];
+    info["Xcodeプロジェクト"] = projDirs.length ? projDirs.join(", ") : "（なし）";
+    info["共有scheme"] = schemes.length ? schemes.join(", ") : "（なし）";
+    info["workflow"] = workflows.length
+      ? workflows.map(e => e.name.split("/").pop()).join(", ") : "（なし）";
+
+    if(projDirs.length && !workflows.length)
+      add("err", ".github/workflows がありません",
+          "iOSのファイルアプリで解凍すると .github のようなドットフォルダが見えなくなり、ZIPから落ちることがあります。",
+          "PCで圧縮し直すか、GHUploaderで .github ごと入っているか確認してください。");
+    else if(workflows.length)
+      add("ok", "workflowあり", workflows.map(e => e.name).join(" / "));
+    else
+      add("warn", "workflowもXcodeプロジェクトもありません",
+          "IPAでもプロジェクトZIPでもない可能性があります。",
+          "中身を確認してください。");
+
+    // workflow内の -scheme / -project 参照と実物の一致
+    let workflowText = "";
+    for(const w of workflows){
+      try{ workflowText += td.decode(await extractEntry(bytes, w)) + "\n"; }catch(_){}
+    }
+    const schemeRefs = [...workflowText.matchAll(/-scheme\s+["']?([A-Za-z0-9_.\-]+)["']?/g)]
+      .map(m => m[1]);
+    for(const ref of [...new Set(schemeRefs)]){
+      if(schemes.length && !schemes.includes(ref))
+        add("err", "scheme名が一致しません: " + ref,
+            "workflowは「" + ref + "」を指していますが、共有schemeは " + schemes.join(", ") + " です。",
+            "workflowの -scheme を実際のscheme名に合わせるか、schemeを共有（Shared）にしてください。");
+      else if(!schemes.length)
+        add("warn", "共有schemeがありません（workflowは " + ref + " を参照）",
+            "schemeがxcuserdata側だけにあるとActionsで見つかりません。",
+            "XcodeでschemeをSharedにするか、xcshareddata/xcschemes に .xcscheme を入れてください。");
+      else add("ok", "scheme一致: " + ref);
+    }
+    const projRefs = [...workflowText.matchAll(/-project\s+["']?([^\s"']+\.xcodeproj)["']?/g)]
+      .map(m => m[1].split("/").pop());
+    for(const ref of [...new Set(projRefs)]){
+      if(projDirs.length && !projDirs.includes(ref))
+        add("err", "プロジェクト名が一致しません: " + ref,
+            "ZIP内にあるのは " + projDirs.join(", ") + " です。",
+            "workflowの -project を実際の名前・パスに合わせてください。");
+    }
+    if(workflows.length && !/CODE_SIGNING_ALLOWED\s*=\s*NO/.test(workflowText) &&
+       !/CODE_SIGNING_REQUIRED\s*=\s*NO/.test(workflowText))
+      add("warn", "未署名ビルドの設定が見当たりません",
+          "workflowに CODE_SIGNING_ALLOWED=NO がないと、Actionsで署名エラーになることがあります。",
+          "xcodebuildの引数に CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO を足してください。");
+
+    // ドットファイル
+    const dotfiles = files.filter(e =>
+      e.name.split("/").some(p => p.startsWith(".") && p.length > 1));
+    if(!dotfiles.length)
+      add("warn", "ドットファイルが1つもありません",
+          ".github や .gitignore が圧縮時に落ちている可能性があります。",
+          "圧縮前にドットファイルが含まれているか確認してください。");
+    // AppIcon
+    const iconJson = files.find(e => /AppIcon\.appiconset\/Contents\.json$/.test(e.name));
+    const iconPngs = files.filter(e => /AppIcon\.appiconset\/[^/]+\.png$/i.test(e.name));
+    if(iconJson){
+      let referenced = [];
+      try{
+        const j = JSON.parse(td.decode(await extractEntry(bytes, iconJson)));
+        referenced = (j.images || []).map(i => i.filename).filter(Boolean);
+      }catch(_){}
+      const present = new Set(iconPngs.map(e => e.name.split("/").pop()));
+      const missing = referenced.filter(f => !present.has(f));
+      if(missing.length)
+        add("err", "アイコン画像が欠けています: " + missing.join(", "),
+            "Contents.jsonが指す画像がZIP内にありません。空白アイコンの原因になります。",
+            "画像を入れるか、ビルド時生成スクリプトで作る形にしてください。");
+      else if(referenced.length)
+        add("ok", "アイコン画像あり", referenced.join(", "));
+      else
+        add("warn", "AppIconに画像指定がありません",
+            "Contents.jsonにfilenameがなく、空白アイコンになります。",
+            "1024px画像を指定するか、ビルド時生成にしてください。");
+    }else if(projDirs.length){
+      add("warn", "AppIcon.appiconset が見つかりません",
+          "アイコンなしでビルドされ、空白アイコンになる可能性があります。",
+          "Assets.xcassetsにAppIconを追加してください。");
+    }
+    // pbxproj から bundle ID
+    const pbx = files.find(e => e.name.endsWith("project.pbxproj"));
+    if(pbx && pbx.size <= 2 * 1024 * 1024){
+      try{
+        const text = td.decode(await extractEntry(bytes, pbx));
+        const m = text.match(/PRODUCT_BUNDLE_IDENTIFIER\s*=\s*([^;]+);/);
+        if(m) info["Bundle ID（pbxproj）"] = m[1].trim().replace(/^"|"$/g, "");
+      }catch(_){}
+    }
+  }
+
+  // 共通チェックの確定
+  if(secrets.length){
+    const byFile = [...new Set(secrets.map(s => s.file + "（" + s.kind + "）"))];
+    add("err", "秘密情報らしき文字列が " + secrets.length + "件",
+        byFile.join(" / ") + "。値そのものは表示していません。",
+        "該当ファイルを除いて再圧縮し、漏れたトークンは失効・再発行してください。");
+  }else{
+    add("ok", "秘密情報スキャン", "テキスト系 " + Math.min(scanTargets.length, 400) +
+        "ファイルを調べ、既知のパターンは見つかりませんでした。");
+  }
+  if(junk.length)
+    add("warn", "不要物が " + junk.length + "件",
+        junk.slice(0, 8).map(e => e.name).join(" / ") + (junk.length > 8 ? " ほか" : ""),
+        "下の「ゴミを除いたZIPを書き出す」で除去できます。");
+  else add("ok", "不要物なし", ".DS_Store や __MACOSX は入っていません。");
+  if(collisions.length)
+    add("err", "大文字小文字だけ違うパスが衝突しています",
+        collisions.join(" / "),
+        "どちらか一方に名前を統一してください（iOS/macOSで上書き事故になります）。");
+  for(const e of bigFiles)
+    add("warn", "大きなファイル: " + e.name, fmtBytes(e.size) + " あります。",
+        "意図した同梱か確認してください。");
+
+  const counts = {ok: 0, warn: 0, err: 0};
+  for(const c of checks) counts[c.level]++;
+  progress("完了", 1, 1);
+  return {
+    fileName, kind, bytes, entries, files, checks, counts, info,
+    frameworks, privacyKeys, urlSchemes, appex, secrets, junk,
+    totalSize: bytes.length,
+    uncompressedSize: files.reduce((s, e) => s + e.size, 0),
+  };
+}
+
+function diffArchives(a, b){
+  const mapA = new Map(a.files.map(e => [e.name, e]));
+  const mapB = new Map(b.files.map(e => [e.name, e]));
+  const added = [], removed = [], changed = [];
+  for(const [name, e] of mapB) if(!mapA.has(name)) added.push(e);
+  for(const [name, e] of mapA){
+    if(!mapB.has(name)) removed.push(e);
+    else if(mapB.get(name).size !== e.size)
+      changed.push({name, from: e.size, to: mapB.get(name).size});
+  }
+  const bySize = (x, y) => y.size - x.size;
+  added.sort(bySize); removed.sort(bySize);
+  changed.sort((x, y) => Math.abs(y.to - y.from) - Math.abs(x.to - x.from));
+  return {added, removed, changed,
+          versionFrom: a.info["バージョン"] || null,
+          versionTo: b.info["バージョン"] || null};
+}
+
+async function cleanedZip(report, onProgress){
+  const progress = onProgress || (() => {});
+  const keep = report.files.filter(e => !isJunk(e.name));
+  const out = [];
+  for(let i = 0; i < keep.length; i++){
+    out.push({name: keep[i].name, data: await extractEntry(report.bytes, keep[i])});
+    if(i % 10 === 0){ progress("展開中", i, keep.length); await yieldNow(); }
+  }
+  progress("ZIPを組み立て中", keep.length, keep.length);
+  return buildZip(out);
+}
+
+// ---------- デモ用サンプルIPA ----------
+function makeDemoIPA(){
+  const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleDisplayName</key><string>サンプル工房</string>
+<key>CFBundleIdentifier</key><string>com.example.samplelab</string>
+<key>CFBundleShortVersionString</key><string>1.2.0</string>
+<key>CFBundleVersion</key><string>42</string>
+<key>CFBundleExecutable</key><string>SampleLab</string>
+<key>MinimumOSVersion</key><string>17.0</string>
+<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict>
+<key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array>
+</dict></dict></dict>
+<key>NSMicrophoneUsageDescription</key><string>ビート検出のためにマイクを使います</string>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLSchemes</key><array><string>samplelab</string></array>
+</dict></array>
+</dict></plist>`;
+  // 1x1 PNG（アイコン代わり。実際は小さすぎ警告のデモにもなる）
+  const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const bin = atob(pngB64);
+  const png = new Uint8Array(bin.length);
+  for(let i = 0; i < bin.length; i++) png[i] = bin.charCodeAt(i);
+  const dummy = n => new Uint8Array(n).fill(0x41);
+  return buildZip([
+    {name: "Payload/SampleLab.app/Info.plist", data: te.encode(plist)},
+    {name: "Payload/SampleLab.app/SampleLab", data: dummy(180000)},
+    {name: "Payload/SampleLab.app/AppIcon60x60@2x.png", data: png},
+    {name: "Payload/SampleLab.app/Frameworks/ZIPFoundation.framework/ZIPFoundation", data: dummy(420000)},
+    {name: "Payload/SampleLab.app/Frameworks/ZIPFoundation.framework/Info.plist", data: te.encode(plist)},
+    {name: "Payload/SampleLab.app/PlugIns/WidgetExtension.appex/WidgetExtension", data: dummy(60000)},
+    {name: "Payload/SampleLab.app/.DS_Store", data: dummy(6148)},
+    {name: "__MACOSX/._SampleLab", data: dummy(212)},
+  ]);
+}
+
+return {crc32, parseZip, extractEntry, buildZip, parsePlist, parseBinaryPlist,
+        parseXmlPlist, scanSecrets, isJunk, inspectArchive, diffArchives,
+        cleanedZip, makeDemoIPA, fmtBytes};
+})();
+if(typeof window !== "undefined") window.__core = __core;
+/*CORE-END*/
+
+// ---------- UI ----------
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let reports = [];
+
+function setProgress(label, done, total){
+  const box = $("progress");
+  if(label === null){ box.classList.remove("on"); return; }
+  box.classList.add("on");
+  const pct = total > 0 ? Math.round(done / total * 100) : 0;
+  $("progressBar").style.width = pct + "%";
+  $("progressText").textContent = label + (total > 1 ? "（" + done + " / " + total + "）" : "");
+}
+
+async function handleFiles(fileList){
+  const files = [...fileList].slice(0, 2);
+  if(!files.length) return;
+  reports = [];
+  $("results").innerHTML = "";
+  try{
+    for(const f of files){
+      setProgress(f.name + " を読んでいます", 0, 1);
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      const report = await __core.inspectArchive(f.name, bytes,
+        (label, d, t) => setProgress(f.name + ": " + label, d, t));
+      reports.push(report);
+    }
+    render();
+  }catch(err){
+    $("results").innerHTML =
+      '<section class="report"><h2>読めませんでした</h2><p class="empty">' +
+      esc(err.message || err) + "</p></section>";
+  }finally{
+    setProgress(null);
+    updateBar();
+  }
+}
+
+const LEVEL_LABEL = {ok: "問題なし", warn: "注意", err: "要修正"};
+
+function reportHtml(r, idx){
+  const kindLabel = r.kind === "ipa" ? "IPA" : "プロジェクトZIP";
+  let h = '<section class="report">';
+  h += '<p class="kind">' + kindLabel + " ・ " + __core.fmtBytes(r.totalSize) +
+       " ・ " + r.files.length + "ファイル</p>";
+  h += "<h2>" + esc(r.fileName) + "</h2>";
+  h += '<div class="summary">' +
+    '<span class="chip err">要修正 <b>' + r.counts.err + "</b></span>" +
+    '<span class="chip warn">注意 <b>' + r.counts.warn + "</b></span>" +
+    '<span class="chip ok">問題なし <b>' + r.counts.ok + "</b></span>" +
+    '<span class="chip">展開後 ' + __core.fmtBytes(r.uncompressedSize) + "</span></div>";
+
+  const infoKeys = Object.keys(r.info);
+  if(infoKeys.length){
+    h += "<h3>中身</h3><table>";
+    for(const k of infoKeys)
+      h += "<tr><th>" + esc(k) + "</th><td>" + esc(r.info[k]) + "</td></tr>";
+    h += "</table>";
+  }
+  if(r.privacyKeys.length){
+    h += "<h3>プライバシー用途キー</h3><table>";
+    for(const p of r.privacyKeys)
+      h += '<tr><th class="mono">' + esc(p.key) + "</th><td>" + esc(p.value) + "</td></tr>";
+    h += "</table>";
+  }
+  if(r.frameworks.length){
+    const max = r.frameworks[0].size || 1;
+    h += "<h3>同梱フレームワーク（容量順）</h3>";
+    for(const fw of r.frameworks){
+      h += '<div class="fw-row"><span class="mono">' + esc(fw.name) + "</span><span>" +
+        __core.fmtBytes(fw.size) + '</span><span class="fw-bar"><i style="width:' +
+        Math.max(2, Math.round(fw.size / max * 100)) + '%"></i></span></div>';
+    }
+  }
+  h += "<h3>判定</h3><ul class='checks'>";
+  const order = {err: 0, warn: 1, ok: 2};
+  for(const c of [...r.checks].sort((a, b) => order[a.level] - order[b.level])){
+    h += "<li><span class='level " + c.level + "'>" + LEVEL_LABEL[c.level] + "</span><span>" +
+      "<span class='check-title'>" + esc(c.title) + "</span>" +
+      (c.detail ? "<br><span class='check-detail'>" + esc(c.detail) + "</span>" : "") +
+      (c.fix ? "<br><span class='check-fix'>" + esc(c.fix) + "</span>" : "") +
+      "</span></li>";
+  }
+  h += "</ul>";
+  if(r.junk.length){
+    h += '<div class="actions"><button type="button" data-clean="' + idx + '">' +
+      "ゴミ（" + r.junk.length + "件）を除いたZIPを書き出す</button></div>" +
+      '<p class="note">書き出しは無圧縮（store）方式です。元のZIPより大きくなることがあります。</p>';
+  }
+  h += "</section>";
+  return h;
+}
+
+function diffHtml(a, b){
+  const d = __core.diffArchives(a, b);
+  let h = '<section class="report"><p class="kind">差分</p><h2>' +
+    esc(a.fileName) + " → " + esc(b.fileName) + "</h2>";
+  if(d.versionFrom || d.versionTo)
+    h += '<p>バージョン: ' + esc(d.versionFrom || "—") + " → " + esc(d.versionTo || "—") + "</p>";
+  h += '<div class="summary">' +
+    '<span class="chip">追加 <b>' + d.added.length + "</b></span>" +
+    '<span class="chip">削除 <b>' + d.removed.length + "</b></span>" +
+    '<span class="chip">サイズ変化 <b>' + d.changed.length + "</b></span></div>";
+  const rows = [];
+  for(const e of d.added.slice(0, 50))
+    rows.push('<tr><td class="diff-add">追加</td><td class="mono">' + esc(e.name) +
+      "</td><td>" + __core.fmtBytes(e.size) + "</td></tr>");
+  for(const e of d.removed.slice(0, 50))
+    rows.push('<tr><td class="diff-del">削除</td><td class="mono">' + esc(e.name) +
+      "</td><td>" + __core.fmtBytes(e.size) + "</td></tr>");
+  for(const c of d.changed.slice(0, 50))
+    rows.push('<tr><td>変化</td><td class="mono">' + esc(c.name) + "</td><td>" +
+      __core.fmtBytes(c.from) + " → " + __core.fmtBytes(c.to) + "</td></tr>");
+  if(rows.length) h += "<table>" + rows.join("") + "</table>";
+  else h += '<p class="empty">ファイル構成に差はありません。</p>';
+  const total = d.added.length + d.removed.length + d.changed.length;
+  if(total > rows.length)
+    h += '<p class="note">多い順に' + rows.length + "件まで表示しています（全" + total + "件）。</p>";
+  h += "</section>";
+  return h;
+}
+
+function render(){
+  let h = reports.map(reportHtml).join("");
+  if(reports.length === 2) h += diffHtml(reports[0], reports[1]);
+  $("results").innerHTML = h;
+  for(const btn of document.querySelectorAll("[data-clean]")){
+    btn.addEventListener("click", async () => {
+      const r = reports[Number(btn.dataset.clean)];
+      btn.disabled = true;
+      try{
+        const zip = await __core.cleanedZip(r,
+          (label, d, t) => setProgress(label, d, t));
+        const blob = new Blob([zip], {type: "application/zip"});
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = r.fileName.replace(/\.(ipa|zip)$/i, "") + "-clean.zip";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      }catch(err){
+        alert("書き出しに失敗しました: " + (err.message || err));
+      }finally{
+        btn.disabled = false;
+        setProgress(null);
+      }
+    });
+  }
+}
+
+function updateBar(){
+  $("barClear").disabled = !reports.length;
+}
+
+const drop = $("drop"), fileInput = $("file");
+$("barPick").addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => { handleFiles(fileInput.files); fileInput.value = ""; });
+for(const ev of ["dragenter", "dragover"]){
+  drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); });
+}
+for(const ev of ["dragleave", "drop"]){
+  drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); });
+}
+drop.addEventListener("drop", e => handleFiles(e.dataTransfer.files));
+document.addEventListener("paste", e => {
+  if(e.clipboardData && e.clipboardData.files.length) handleFiles(e.clipboardData.files);
+});
+async function runDemo(){
+  const bytes = __core.makeDemoIPA();
+  reports = [];
+  try{
+    const report = await __core.inspectArchive("SampleLab-demo.ipa", bytes,
+      (label, d, t) => setProgress(label, d, t));
+    reports = [report];
+    render();
+  }finally{
+    setProgress(null);
+    updateBar();
+  }
+}
+$("barDemo").addEventListener("click", runDemo);
+function clearAll(){
+  reports = [];
+  $("results").innerHTML = "";
+  updateBar();
+}
+$("barClear").addEventListener("click", clearAll);
+</script>
+</body>
+</html>
